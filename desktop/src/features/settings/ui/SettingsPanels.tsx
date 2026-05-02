@@ -5,6 +5,7 @@ import {
   Download,
   Keyboard,
   KeyRound,
+  LockKeyhole,
   MonitorCog,
   Moon,
   Search,
@@ -18,6 +19,7 @@ import type {
   DesktopNotificationPermissionState,
   NotificationSettings,
 } from "@/features/notifications/hooks";
+import { RelayMembersSettingsCard } from "@/features/relay-members/ui/RelayMembersSettingsCard";
 import { TokenSettingsCard } from "@/features/tokens/ui/TokenSettingsCard";
 import { cn } from "@/shared/lib/cn";
 import { ACCENT_COLORS, useTheme } from "@/shared/theme/ThemeProvider";
@@ -34,6 +36,7 @@ export type SettingsSection =
   | "notifications"
   | "appearance"
   | "shortcuts"
+  | "relay-members"
   | "tokens"
   | "mobile"
   | "updates"
@@ -45,6 +48,7 @@ export type SettingsSectionDescriptor = {
   value: SettingsSection;
   label: string;
   icon: LucideIcon;
+  requiresRelayAdmin?: boolean;
 };
 
 export type SettingsPanelProps = {
@@ -80,6 +84,12 @@ export const settingsSections: SettingsSectionDescriptor[] = [
     value: "shortcuts",
     label: "Shortcuts",
     icon: Keyboard,
+  },
+  {
+    value: "relay-members",
+    label: "Relay Access",
+    icon: LockKeyhole,
+    requiresRelayAdmin: true,
   },
   {
     value: "tokens",
@@ -252,6 +262,8 @@ export function renderSettingsSection(
       return <ThemeSettingsCard />;
     case "shortcuts":
       return <KeyboardShortcutsCard />;
+    case "relay-members":
+      return <RelayMembersSettingsCard currentPubkey={props.currentPubkey} />;
     case "tokens":
       return <TokenSettingsCard currentPubkey={props.currentPubkey} />;
     case "mobile":
