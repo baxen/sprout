@@ -1,7 +1,19 @@
-import { Crown, Shield, UserPlus, UsersRound, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  Crown,
+  Search,
+  Shield,
+  Trash2,
+  UserPlus,
+} from "lucide-react";
+import { nip19 } from "nostr-tools";
 import * as React from "react";
 import { toast } from "sonner";
 
+import { useUsersBatchQuery } from "@/features/profile/hooks";
+import { ProfileAvatar } from "@/features/profile/ui/ProfileAvatar";
 import {
   useAddRelayMemberMutation,
   useChangeRelayMemberRoleMutation,
@@ -9,18 +21,45 @@ import {
   useRelayMembersQuery,
   useRemoveRelayMemberMutation,
 } from "@/features/relay-members/hooks";
-import { useUsersBatchQuery } from "@/features/profile/hooks";
 import type { RelayMember, RelayRole } from "@/shared/api/tauriRelayMembers";
+import type { UserProfileSummary } from "@/shared/api/types";
+import { cn } from "@/shared/lib/cn";
 import { normalizePubkey } from "@/shared/lib/pubkey";
 import { Button } from "@/shared/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/shared/ui/dropdown-menu";
 import { Input } from "@/shared/ui/input";
 
+/**
+ * Accepts hex pubkeys, npub bech32 strings, and the `nostr:` URI prefix.
+ * Returns a lowercase 64-char hex string when input is recognized, or
+ * the lowercased trimmed input otherwise (so callers can show a validation
+ * error against the original-ish value).
+ */
 function normalizeRelayPubkeyInput(value: string): string {
   const trimmed = value.trim();
   const withoutPrefix = trimmed.toLowerCase().startsWith("nostr:")
     ? trimmed.slice("nostr:".length)
     : trimmed;
-  return normalizePubkey(withoutPrefix);
+  const normalized = normalizePubkey(withoutPrefix);
+  if (normalized.startsWith("npub1")) {
+    try {
+      const decoded = nip19.decode(normalized);
+      if (decoded.type === "npub" && typeof decoded.data === "string") {
+        return decoded.data.toLowerCase();
+      }
+    } catch {
+      // fall through to return the normalized npub so validation can flag it
+    }
+  }
+  return normalized;
 }
 
 function isValidHexPubkey(value: string): boolean {
@@ -32,6 +71,14 @@ function formatDisplayName(member: RelayMember, displayName?: string | null) {
     displayName?.trim() ||
     `${member.pubkey.slice(0, 10)}…${member.pubkey.slice(-6)}`
   );
+}
+
+function npubFromPubkey(pubkey: string): string | null {
+  try {
+    return nip19.npubEncode(pubkey);
+  } catch {
+    return null;
+  }
 }
 
 function formatDate(dateString: string): string {
@@ -56,7 +103,10 @@ function roleBadgeClass(role: RelayRole): string {
 function RoleBadge({ role }: { role: RelayRole }) {
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${roleBadgeClass(role)}`}
+      className={cn(
+        "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium capitalize",
+        roleBadgeClass(role),
+      )}
     >
       {role}
     </span>
@@ -66,12 +116,12 @@ function RoleBadge({ role }: { role: RelayRole }) {
 function RelayMemberRow({
   currentRole,
   currentPubkey,
-  displayName,
+  profile,
   member,
 }: {
   currentRole: RelayRole;
   currentPubkey?: string;
-  displayName?: string | null;
+  profile?: UserProfileSummary;
   member: RelayMember;
 }) {
   const removeMutation = useRemoveRelayMemberMutation();
@@ -86,6 +136,9 @@ function RelayMemberRow({
     (currentRole === "owner" || member.role === "member");
   const canPromote = currentRole === "owner" && member.role === "member";
   const canDemote = currentRole === "owner" && member.role === "admin";
+
+  const displayName = formatDisplayName(member, profile?.displayName);
+  const npub = npubFromPubkey(member.pubkey);
 
   async function mutateWithToast(
     action: () => Promise<unknown>,
@@ -105,35 +158,39 @@ function RelayMemberRow({
 
   return (
     <div
-      className="flex items-start justify-between gap-3 rounded-lg border border-border/60 bg-background/60 px-3 py-2.5"
+      className="flex items-center gap-3 rounded-lg border border-border/60 bg-background/60 px-3 py-2.5"
       data-testid={`relay-member-row-${member.pubkey}`}
     >
-      <div className="min-w-0 space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
+      <ProfileAvatar
+        avatarUrl={profile?.avatarUrl ?? null}
+        className="h-9 w-9 text-xs"
+        label={displayName}
+      />
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {member.role === "owner" ? (
             <Crown className="h-3.5 w-3.5 text-amber-500" />
           ) : null}
           {member.role === "admin" ? (
             <Shield className="h-3.5 w-3.5 text-blue-500" />
           ) : null}
-          <span className="truncate text-sm font-medium">
-            {formatDisplayName(member, displayName)}
-          </span>
+          <span className="truncate text-sm font-medium">{displayName}</span>
           {isSelf ? (
             <span className="text-xs text-muted-foreground">you</span>
           ) : null}
           <RoleBadge role={member.role} />
         </div>
-        <p className="font-mono text-xs text-muted-foreground">
-          {member.pubkey}
+        <p className="truncate font-mono text-xs text-muted-foreground">
+          {npub ?? member.pubkey}
         </p>
         <p className="text-xs text-muted-foreground">
           Added {formatDate(member.createdAt)}
         </p>
       </div>
-      <div className="flex shrink-0 flex-wrap justify-end gap-1">
+      <div className="flex shrink-0 items-center gap-0.5">
         {canPromote ? (
           <Button
+            data-testid={`promote-relay-member-${member.pubkey}`}
             disabled={isBusy}
             onClick={() =>
               void mutateWithToast(
@@ -145,14 +202,17 @@ function RelayMemberRow({
                 "Promoted relay admin",
               )
             }
-            size="sm"
-            variant="outline"
+            size="icon"
+            title="Promote to admin"
+            variant="ghost"
           >
-            Make admin
+            <ArrowUp className="h-4 w-4" />
+            <span className="sr-only">Promote to admin</span>
           </Button>
         ) : null}
         {canDemote ? (
           <Button
+            data-testid={`demote-relay-member-${member.pubkey}`}
             disabled={isBusy}
             onClick={() =>
               void mutateWithToast(
@@ -164,14 +224,18 @@ function RelayMemberRow({
                 "Demoted to relay member",
               )
             }
-            size="sm"
-            variant="outline"
+            size="icon"
+            title="Demote to member"
+            variant="ghost"
           >
-            Demote
+            <ArrowDown className="h-4 w-4" />
+            <span className="sr-only">Demote to member</span>
           </Button>
         ) : null}
         {canRemove ? (
           <Button
+            className="text-muted-foreground hover:text-destructive"
+            data-testid={`remove-relay-member-${member.pubkey}`}
             disabled={isBusy}
             onClick={() =>
               void mutateWithToast(
@@ -179,17 +243,35 @@ function RelayMemberRow({
                 "Removed relay member",
               )
             }
-            size="sm"
+            size="icon"
+            title="Remove from relay"
             variant="ghost"
           >
-            <X className="h-3.5 w-3.5" />
-            Remove
+            <Trash2 className="h-4 w-4" />
+            <span className="sr-only">Remove from relay</span>
           </Button>
         ) : null}
       </div>
     </div>
   );
 }
+
+const ROLE_OPTIONS: {
+  description: string;
+  label: string;
+  value: Exclude<RelayRole, "owner">;
+}[] = [
+  {
+    value: "member",
+    label: "Member",
+    description: "Can connect and participate",
+  },
+  {
+    value: "admin",
+    label: "Admin",
+    description: "Can also invite members",
+  },
+];
 
 export function RelayMembersSettingsCard({
   currentPubkey,
@@ -200,16 +282,39 @@ export function RelayMembersSettingsCard({
   const currentRole = myMembershipQuery.data?.role ?? null;
   const canManageRelay = currentRole === "owner" || currentRole === "admin";
   const membersQuery = useRelayMembersQuery(canManageRelay);
-  const members = membersQuery.data ?? [];
+  const members = React.useMemo(
+    () => membersQuery.data ?? [],
+    [membersQuery.data],
+  );
   const profilesQuery = useUsersBatchQuery(
     members.map((member) => member.pubkey),
     {
       enabled: canManageRelay && members.length > 0,
     },
   );
+  const profiles = profilesQuery.data?.profiles;
   const addMutation = useAddRelayMemberMutation();
   const [pubkeyInput, setPubkeyInput] = React.useState("");
   const [role, setRole] = React.useState<Exclude<RelayRole, "owner">>("member");
+  const [search, setSearch] = React.useState("");
+
+  const filteredMembers = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return members;
+    return members.filter((member) => {
+      const profile = profiles?.[normalizePubkey(member.pubkey)];
+      const displayName = profile?.displayName?.toLowerCase() ?? "";
+      const nip05 = profile?.nip05Handle?.toLowerCase() ?? "";
+      const npub = npubFromPubkey(member.pubkey)?.toLowerCase() ?? "";
+      return (
+        displayName.includes(q) ||
+        nip05.includes(q) ||
+        npub.includes(q) ||
+        member.pubkey.toLowerCase().includes(q) ||
+        member.role.includes(q)
+      );
+    });
+  }, [members, profiles, search]);
 
   if (myMembershipQuery.isLoading) {
     return (
@@ -250,54 +355,89 @@ export function RelayMembersSettingsCard({
   }
 
   return (
-    <section className="min-w-0 space-y-4" data-testid="settings-relay-members">
-      <div className="min-w-0">
-        <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight">
-          <UsersRound className="h-4 w-4 text-primary" />
-          Relay Access
-        </h2>
+    <section className="min-w-0 space-y-6" data-testid="settings-relay-members">
+      <div className="space-y-1">
+        <h2 className="text-sm font-semibold tracking-tight">Relay Access</h2>
         <p className="text-sm text-muted-foreground">
           Manage who can connect to this relay. Owners can invite admins or
           members; admins can invite members.
         </p>
       </div>
 
-      <form
-        className="rounded-lg border border-border/70 bg-background/70 p-3"
-        onSubmit={handleAddMember}
-      >
-        <label
-          className="text-xs font-medium uppercase tracking-wide text-muted-foreground"
-          htmlFor="relay-member-pubkey"
-        >
-          Invite by pubkey
+      <form className="space-y-1.5" onSubmit={handleAddMember}>
+        <label className="text-sm font-medium" htmlFor="relay-member-pubkey">
+          Invite a person
         </label>
-        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+        <div className="flex flex-col gap-2 sm:flex-row">
           <Input
+            className="flex-1"
             id="relay-member-pubkey"
             onChange={(event) => setPubkeyInput(event.target.value)}
-            placeholder="64-char hex pubkey"
+            placeholder="npub1… or 64-char hex pubkey"
             value={pubkeyInput}
           />
-          <select
-            className="h-9 rounded-md border border-input bg-background px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            disabled={!canGrantAdmin}
-            onChange={(event) =>
-              setRole(event.target.value as Exclude<RelayRole, "owner">)
-            }
-            value={role}
-          >
-            <option value="member">Member</option>
-            {canGrantAdmin ? <option value="admin">Admin</option> : null}
-          </select>
-          <Button disabled={!canAdd} type="submit">
-            <UserPlus className="h-4 w-4" />
-            Invite
-          </Button>
+          <div className="inline-flex shrink-0 self-stretch sm:self-auto">
+            <Button
+              className={cn(
+                canGrantAdmin && "rounded-r-none",
+                "flex-1 sm:flex-none",
+              )}
+              data-testid="invite-relay-member"
+              disabled={!canAdd}
+              type="submit"
+            >
+              <UserPlus className="h-4 w-4" />
+              <span className="inline-block min-w-[3.5rem] text-left capitalize">
+                {role}
+              </span>
+            </Button>
+            {canGrantAdmin ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    aria-label="Choose invite role"
+                    className="rounded-l-none border-l border-primary-foreground/20 px-2"
+                    data-testid="relay-invite-role-trigger"
+                    disabled={addMutation.isPending}
+                    type="button"
+                  >
+                    <ChevronDown className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  <DropdownMenuLabel>Invite as</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuRadioGroup
+                    onValueChange={(value) =>
+                      setRole(value as Exclude<RelayRole, "owner">)
+                    }
+                    value={role}
+                  >
+                    {ROLE_OPTIONS.map((option) => (
+                      <DropdownMenuRadioItem
+                        data-testid={`relay-invite-role-${option.value}`}
+                        key={option.value}
+                        value={option.value}
+                      >
+                        <div className="flex flex-col">
+                          <span className="text-sm font-medium">
+                            {option.label}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {option.description}
+                          </span>
+                        </div>
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+          </div>
         </div>
         {pubkeyInput.trim().length > 0 && !isValidHexPubkey(normalizedInput) ? (
-          <p className="mt-2 text-xs text-destructive">
-            Enter a 64-character hex pubkey.
+          <p className="text-xs text-destructive">
+            Enter a valid npub or 64-character hex pubkey.
           </p>
         ) : null}
       </form>
@@ -308,24 +448,55 @@ export function RelayMembersSettingsCard({
         </p>
       ) : null}
 
-      <div className="space-y-2">
+      <div className="space-y-3">
+        <div className="flex items-baseline justify-between gap-2">
+          <h3 className="text-sm font-medium">
+            Members
+            {members.length > 0 ? (
+              <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                ({members.length})
+              </span>
+            ) : null}
+          </h3>
+        </div>
+
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <input
+            className="w-full rounded-lg border border-border/70 bg-background/70 py-2 pl-9 pr-3 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            data-testid="relay-members-search"
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search members by name, npub, or role…"
+            type="text"
+            value={search}
+          />
+        </div>
+
         {membersQuery.isLoading ? (
           <p className="text-sm text-muted-foreground">
             Loading relay members…
           </p>
-        ) : null}
-        {members.map((member) => (
-          <RelayMemberRow
-            currentPubkey={currentPubkey}
-            currentRole={currentRole}
-            displayName={
-              profilesQuery.data?.profiles[normalizePubkey(member.pubkey)]
-                ?.displayName
-            }
-            key={member.pubkey}
-            member={member}
-          />
-        ))}
+        ) : members.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-border/70 bg-background/40 px-3 py-6 text-center text-sm text-muted-foreground">
+            No relay members yet. Invite someone above to get started.
+          </p>
+        ) : filteredMembers.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-border/70 bg-background/40 px-3 py-6 text-center text-sm text-muted-foreground">
+            No members match your search.
+          </p>
+        ) : (
+          <div className="max-h-[28rem] space-y-2 overflow-y-auto pr-1">
+            {filteredMembers.map((member) => (
+              <RelayMemberRow
+                currentPubkey={currentPubkey}
+                currentRole={currentRole}
+                key={member.pubkey}
+                member={member}
+                profile={profiles?.[normalizePubkey(member.pubkey)]}
+              />
+            ))}
+          </div>
+        )}
       </div>
     </section>
   );
